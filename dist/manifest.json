@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "learnharness-mastery",
+  "name": "LearnHarness Mastery",
+  "version": "0.5.0",
+  "minAppVersion": "0.7.0",
+  "description": "Self-calibrating, evidence-based mastery for every LearnHarness topic: folders, 1–5 estimates, prerequisites, reassessment, and Markdown/JSON export.",
+  "main": "main.js",
+  "backend": "combined.cjs",
+  "styles": "styles.css"
+}

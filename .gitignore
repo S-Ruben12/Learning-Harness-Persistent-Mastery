@@ -1,0 +1,15 @@
+# Private learner data: never commit
+data/
+*.jsonl
+mastery-snapshot.json
+graph-mastery-state.json
+
+# Generated
+build/
+*.zip
+VERIFICATION.txt
+screenshots/
+
+node_modules/
+__pycache__/
+.DS_Store
