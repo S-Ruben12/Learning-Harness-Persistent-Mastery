@@ -101,36 +101,72 @@
 
 /* Interactive visual Graph view */
 .lhm-graph-pane {
+  display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;
+}
+.lhm-graph-controls {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 12px;
+  border-bottom: 1px solid var(--lhm-border); background: color-mix(in srgb, var(--card, #1c1c1c) 75%, transparent);
+  font-size: 11px; color: var(--lhm-muted);
+}
+.lhm-graph-topics { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.lhm-topic-btn {
+  height: 24px; padding: 0 8px; border: 1px solid var(--lhm-border); border-radius: 999px;
+  background: transparent; color: var(--lhm-muted); font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+}
+.lhm-topic-btn:hover { color: var(--foreground, #e6e6e6); border-color: color-mix(in srgb, var(--foreground, #e6e6e6) 45%, transparent); }
+.lhm-topic-btn.lhm-active { background: var(--accent, #2a2a2a); color: var(--foreground, #e6e6e6); border-color: var(--foreground, #e6e6e6); font-weight: 600; }
+.lhm-graph-zoom { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--lhm-border); border-radius: 5px; overflow: hidden; }
+.lhm-zoom-btn {
+  width: 22px; height: 22px; border: 0; background: transparent; color: var(--foreground, #e6e6e6); cursor: pointer; font-size: 13px; line-height: 1;
+}
+.lhm-zoom-btn:hover { background: var(--accent, #2a2a2a); }
+.lhm-zoom-lbl { padding: 0 5px; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--lhm-muted); }
+.lhm-graph-hint { margin-left: auto; font-size: 11px; color: var(--lhm-muted); white-space: nowrap; }
+.lhm-graph-scroll {
   flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 8px;
-  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--lhm-border) 55%, transparent) 1px, transparent 0);
+  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--lhm-border) 50%, transparent) 1px, transparent 0);
   background-size: 20px 20px;
 }
 .lhm-graph-canvas { position: relative; min-width: 100%; }
 .lhm-graph-cluster {
   position: absolute; border: 1px dashed var(--lhm-border); border-radius: 10px;
-  background: color-mix(in srgb, var(--card, #1c1c1c) 40%, transparent); pointer-events: none;
+  background: color-mix(in srgb, var(--card, #1c1c1c) 38%, transparent); pointer-events: none;
 }
 .lhm-graph-cluster-label {
-  padding: 5px 10px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em;
+  padding: 6px 12px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
   color: var(--lhm-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.lhm-graph-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.lhm-edge { fill: none; stroke-width: 1.5; }
-.lhm-edge-prerequisite { stroke: color-mix(in srgb, var(--foreground, #e6e6e6) 45%, transparent); }
-.lhm-edge-chain { stroke: color-mix(in srgb, var(--lhm-muted) 45%, transparent); stroke-dasharray: 4 3; }
+.lhm-graph-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 1; }
+.lhm-edge { fill: none; stroke-width: 1.75; transition: opacity .15s ease, stroke .15s ease, stroke-width .15s ease; }
+.lhm-edge-prerequisite { stroke: color-mix(in srgb, var(--foreground, #e6e6e6) 55%, transparent); }
+.lhm-edge-chain { stroke: color-mix(in srgb, var(--lhm-muted) 55%, transparent); stroke-dasharray: 5 4; }
+.lhm-arrow-prereq { fill: color-mix(in srgb, var(--foreground, #e6e6e6) 65%, transparent); }
+.lhm-arrow-chain { fill: color-mix(in srgb, var(--lhm-muted) 65%, transparent); }
+.lhm-arrow-in { fill: #64a6f2; }
+.lhm-arrow-out { fill: #4ec994; }
+
 .lhm-graph-node {
-  position: absolute; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
-  padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 40%, var(--lhm-border));
+  position: absolute; z-index: 2; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 45%, var(--lhm-border));
   background: var(--card, #1c1c1c); color: var(--foreground, #e6e6e6); text-align: left; cursor: pointer;
-  transition: transform .1s ease, border-color .12s ease, box-shadow .12s ease;
+  transition: transform .1s ease, border-color .15s ease, box-shadow .15s ease, opacity .15s ease;
 }
-.lhm-graph-node:hover { transform: translateY(-1px); border-color: currentColor; box-shadow: 0 3px 10px rgba(0,0,0,.22); }
-.lhm-graph-node.lhm-selected { border-color: var(--foreground, #e6e6e6); box-shadow: 0 0 0 1px var(--foreground, #e6e6e6); }
+.lhm-graph-node:hover { transform: translateY(-1px); border-color: currentColor; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+.lhm-graph-node.lhm-selected { border-color: var(--foreground, #e6e6e6); box-shadow: 0 0 0 1.5px var(--foreground, #e6e6e6); }
 .lhm-graph-node-top { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 6px; }
 .lhm-graph-node-title {
   width: 100%; font-size: 12px; font-weight: 500; color: var(--foreground, #e6e6e6);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* Focus highlighting on hover/selection: dim unrelated nodes & edges, light up incoming (blue) & outgoing (green) */
+.lhm-graph-canvas.lhm-has-focus .lhm-graph-node { opacity: .22; }
+.lhm-graph-canvas.lhm-has-focus .lhm-edge { opacity: .1; }
+.lhm-graph-canvas.lhm-has-focus .lhm-graph-node.lhm-focus-self { opacity: 1; z-index: 4; box-shadow: 0 0 0 2px var(--foreground, #e6e6e6); }
+.lhm-graph-canvas.lhm-has-focus .lhm-graph-node.lhm-rel-in { opacity: 1; z-index: 3; border-color: #64a6f2; box-shadow: 0 0 0 1.5px #64a6f2; }
+.lhm-graph-canvas.lhm-has-focus .lhm-graph-node.lhm-rel-out { opacity: 1; z-index: 3; border-color: #4ec994; box-shadow: 0 0 0 1.5px #4ec994; }
+.lhm-graph-canvas.lhm-has-focus .lhm-edge.lhm-edge-in { opacity: 1; stroke: #64a6f2; stroke-width: 2.5; stroke-dasharray: none; }
+.lhm-graph-canvas.lhm-has-focus .lhm-edge.lhm-edge-out { opacity: 1; stroke: #4ec994; stroke-width: 2.5; stroke-dasharray: none; }
 
 /* Archived/deleted session indicator */
 .lhm-session-archived { font-style: italic; opacity: .85; }

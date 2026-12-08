@@ -78,7 +78,7 @@ export function mountGraphView(ctx, container, signal) {
   page.append(bar, layout, legend);
   container.append(page);
 
-  let alive = !signal.aborted, current = null, generation = 0, selected = null, viewMode = 'list';
+  let alive = !signal.aborted, current = null, generation = 0, selected = null, viewMode = 'list', graphFolder = '', graphZoom = 1;
   const expanded = new Set();
   const urls = new Set();
   const fail = error => { if (alive) status.textContent = String(error?.message || error); };
@@ -151,74 +151,231 @@ export function mountGraphView(ctx, container, signal) {
       graphPane.replaceChildren(el('p', snapshot.nodes.length ? 'No matching nodes.' : 'No learning nodes yet. Start a session to begin.', 'lhm-empty'));
       return;
     }
-    const CARD_W = 212, CARD_H = 68, GAP_X = 24, GAP_Y = 20, PAD_X = 24, PAD_Y = 20, COLS = 3, HEADER_H = 26, CLUSTER_GAP = 32;
+    const allFolderNames = groups.map(([name]) => name);
+    if (graphFolder && !allFolderNames.includes(graphFolder)) graphFolder = '';
+    const visibleGroups = graphFolder ? groups.filter(([name]) => name === graphFolder) : groups;
+
+    // Graph toolbar: 1-click topic filter pills + zoom + legend
+    const controls = el('div', undefined, 'lhm-graph-controls');
+    const topicBar = el('div', undefined, 'lhm-graph-topics');
+    const addTopic = (val, label) => {
+      const b = el('button', label, `lhm-topic-btn${graphFolder === val ? ' lhm-active' : ''}`);
+      b.type = 'button'; b.dataset.topic = val;
+      b.addEventListener('click', () => { graphFolder = val; if (current) render(current); });
+      topicBar.append(b);
+    };
+    addTopic('', `All (${groups.reduce((s, [, l]) => s + l.length, 0)})`);
+    for (const [name, list] of groups) addTopic(name, `${name} (${list.length})`);
+
+    const zoomBox = el('div', undefined, 'lhm-graph-zoom');
+    const zoomOut = el('button', '−', 'lhm-zoom-btn'); zoomOut.type = 'button'; zoomOut.title = 'Zoom out';
+    const zoomLbl = el('span', `${Math.round(graphZoom * 100)}%`, 'lhm-zoom-lbl');
+    const zoomIn = el('button', '+', 'lhm-zoom-btn'); zoomIn.type = 'button'; zoomIn.title = 'Zoom in';
+    const setZoom = z => { graphZoom = Math.max(0.55, Math.min(1.4, Math.round(z * 100) / 100)); if (current) render(current); };
+    zoomOut.addEventListener('click', () => setZoom(graphZoom - 0.15));
+    zoomIn.addEventListener('click', () => setZoom(graphZoom + 0.15));
+    zoomBox.append(zoomOut, zoomLbl, zoomIn);
+
+    const hint = el('span', '→ Prerequisite  ⇢ Chain  ·  Hover/click a node to highlight links (blue = builds on, green = leads to)', 'lhm-graph-hint');
+    controls.append(topicBar, zoomBox, hint);
+
+    // Collect edges among visible nodes
+    const visibleIds = new Set(visibleGroups.flatMap(([, ns]) => ns.map(n => n.id)));
+    const rawEdges = Array.isArray(snapshot.edges) && snapshot.edges.length
+      ? snapshot.edges
+      : visibleGroups.flatMap(([, ns]) => ns.flatMap(n => (n.prerequisites || []).map(p => ({ from: p, to: n.id, kind: 'prerequisite' }))));
+    const edges = [];
+    const edgeDedup = new Set();
+    for (const e of rawEdges) {
+      if (!e || !visibleIds.has(e.from) || !visibleIds.has(e.to) || e.from === e.to) continue;
+      const kind = e.kind || 'chain';
+      const key = `${e.from}\u0000${e.to}\u0000${kind}`;
+      if (!edgeDedup.has(key)) { edgeDedup.add(key); edges.push({ from: e.from, to: e.to, kind }); }
+    }
+
+    // Topological left-to-right layered layout per cluster so arrows flow cleanly without spaghetti
+    const CARD_W = 216, CARD_H = 66, GAP_X = 76, GAP_Y = 22, PAD_X = 26, PAD_Y = 20, HEADER_H = 30, CLUSTER_GAP = 36, STANDALONE_COLS = 4;
     const positions = new Map();
     const clusterBoxes = [];
     let y = PAD_Y;
-    let maxRight = PAD_X + COLS * CARD_W + (COLS - 1) * GAP_X + PAD_X;
+    let maxRight = PAD_X * 2 + CARD_W * 2 + GAP_X;
 
-    for (const [folderName, nodes] of groups) {
+    for (const [folderName, nodes] of visibleGroups) {
       const startY = y;
       y += HEADER_H;
-      nodes.forEach((n, idx) => {
-        const col = idx % COLS;
-        const row = Math.floor(idx / COLS);
-        const x = PAD_X + col * (CARD_W + GAP_X);
-        const ny = y + row * (CARD_H + GAP_Y);
-        positions.set(n.id, { x, y: ny, cx: x + CARD_W / 2, cy: ny + CARD_H / 2, node: n });
-        if (x + CARD_W + PAD_X > maxRight) maxRight = x + CARD_W + PAD_X;
-      });
-      const rowsUsed = Math.ceil(nodes.length / COLS);
-      const endY = y + rowsUsed * CARD_H + Math.max(0, rowsUsed - 1) * GAP_Y;
-      clusterBoxes.push({ name: folderName, count: nodes.length, summary: folderSummary(nodes), x: PAD_X - 10, y: startY, w: maxRight - 2 * PAD_X + 20, h: endY - startY + 12 });
-      y = endY + CLUSTER_GAP;
+      const localIds = new Set(nodes.map(n => n.id));
+      const parents = new Map(nodes.map(n => [n.id, []]));
+      const children = new Map(nodes.map(n => [n.id, []]));
+      const connected = new Set();
+      for (const e of edges) {
+        if (localIds.has(e.from) && localIds.has(e.to)) {
+          parents.get(e.to).push(e.from);
+          children.get(e.from).push(e.to);
+          connected.add(e.from); connected.add(e.to);
+        }
+      }
+      const connectedNodes = nodes.filter(n => connected.has(n.id));
+      const standaloneNodes = nodes.filter(n => !connected.has(n.id));
+      let clusterRight = PAD_X + CARD_W + PAD_X;
+
+      if (connectedNodes.length) {
+        // Assign longest-path layer (cycle-safe)
+        const layer = new Map();
+        const visiting = new Set();
+        const depthOf = id => {
+          if (layer.has(id)) return layer.get(id);
+          if (visiting.has(id)) return 0;
+          visiting.add(id);
+          const ps = parents.get(id) || [];
+          const d = ps.length ? Math.max(...ps.map(p => depthOf(p) + 1)) : 0;
+          visiting.delete(id);
+          layer.set(id, d);
+          return d;
+        };
+        for (const n of connectedNodes) depthOf(n.id);
+        const maxLayer = Math.max(0, ...[...layer.values()]);
+        const cols = Array.from({ length: maxLayer + 1 }, () => []);
+        for (const n of connectedNodes) cols[layer.get(n.id)].push(n);
+        // Order nodes inside each column by average parent row to reduce edge crossings
+        const rowIndex = new Map();
+        cols[0].sort((a, b) => (children.get(b.id).length - children.get(a.id).length) || a.title.localeCompare(b.title));
+        cols[0].forEach((n, i) => rowIndex.set(n.id, i));
+        for (let c = 1; c < cols.length; c++) {
+          cols[c].sort((a, b) => {
+            const avg = id => {
+              const ps = (parents.get(id) || []).filter(p => rowIndex.has(p));
+              return ps.length ? ps.reduce((s, p) => s + rowIndex.get(p), 0) / ps.length : 999;
+            };
+            return (avg(a.id) - avg(b.id)) || a.title.localeCompare(b.title);
+          });
+          cols[c].forEach((n, i) => rowIndex.set(n.id, i));
+        }
+        const maxColRows = Math.max(...cols.map(c => c.length));
+        const blockH = maxColRows * CARD_H + Math.max(0, maxColRows - 1) * GAP_Y;
+        cols.forEach((colNodes, c) => {
+          const colH = colNodes.length * CARD_H + Math.max(0, colNodes.length - 1) * GAP_Y;
+          const offsetY = Math.round((blockH - colH) / 2);
+          colNodes.forEach((n, r) => {
+            const x = PAD_X + c * (CARD_W + GAP_X);
+            const ny = y + offsetY + r * (CARD_H + GAP_Y);
+            positions.set(n.id, { x, y: ny, cx: x + CARD_W / 2, cy: ny + CARD_H / 2, node: n, col: c });
+            clusterRight = Math.max(clusterRight, x + CARD_W + PAD_X);
+          });
+        });
+        y += blockH + (standaloneNodes.length ? 26 : 0);
+      }
+
+      if (standaloneNodes.length) {
+        const sCols = Math.min(STANDALONE_COLS, Math.max(1, standaloneNodes.length));
+        standaloneNodes.forEach((n, idx) => {
+          const c = idx % sCols, r = Math.floor(idx / sCols);
+          const x = PAD_X + c * (CARD_W + 24);
+          const ny = y + r * (CARD_H + 18);
+          positions.set(n.id, { x, y: ny, cx: x + CARD_W / 2, cy: ny + CARD_H / 2, node: n, col: -1 });
+          clusterRight = Math.max(clusterRight, x + CARD_W + PAD_X);
+        });
+        const sRows = Math.ceil(standaloneNodes.length / sCols);
+        y += sRows * CARD_H + Math.max(0, sRows - 1) * 18;
+      }
+
+      maxRight = Math.max(maxRight, clusterRight);
+      clusterBoxes.push({ name: folderName, count: nodes.length, summary: folderSummary(nodes), x: PAD_X - 12, y: startY, w: clusterRight - 2 * PAD_X + 24, h: y - startY + 14 });
+      y += CLUSTER_GAP;
     }
 
     const canvasW = maxRight;
     const canvasH = Math.max(y + PAD_Y, 240);
+    const scrollWrap = el('div', undefined, 'lhm-graph-scroll');
     const canvas = el('div', undefined, 'lhm-graph-canvas');
     canvas.style.width = `${canvasW}px`;
     canvas.style.height = `${canvasH}px`;
+    if (graphZoom !== 1) {
+      canvas.style.transform = `scale(${graphZoom})`;
+      canvas.style.transformOrigin = 'top left';
+    }
 
-    // Cluster background cards
     for (const c of clusterBoxes) {
       const box = el('div', undefined, 'lhm-graph-cluster');
-      box.style.left = `${c.x}px`; box.style.top = `${c.y}px`; box.style.width = `${c.w}px`; box.style.height = `${c.h}px`;
-      const lbl = el('div', `${c.name} · ${c.summary.avg} (${c.count})`, 'lhm-graph-cluster-label');
-      box.append(lbl);
+      box.style.left = `${c.x}px`; box.style.top = `${c.y}px`; box.style.width = `${Math.max(c.w, canvasW - 2 * PAD_X + 24)}px`; box.style.height = `${c.h}px`;
+      box.append(el('div', `${c.name} · ${c.summary.avg} (${c.count})`, 'lhm-graph-cluster-label'));
       canvas.append(box);
     }
 
-    // SVG edges (prerequisites + graph chains)
+    // SVG edges with directional arrowheads routed border-to-border
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('class', 'lhm-graph-edges');
     svg.setAttribute('width', String(canvasW));
     svg.setAttribute('height', String(canvasH));
     svg.setAttribute('viewBox', `0 0 ${canvasW} ${canvasH}`);
-    const edgeList = Array.isArray(snapshot.edges) ? snapshot.edges : [];
-    const seen = new Set();
-    const drawEdge = (from, to, kind) => {
-      const a = positions.get(from), b = positions.get(to);
-      if (!a || !b || from === to) return;
-      const key = `${from}\u0000${to}\u0000${kind}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      const dx = b.cx - a.cx, dy = b.cy - a.cy;
-      const mx = (a.cx + b.cx) / 2 - dy * 0.08, my = (a.cy + b.cy) / 2 + dx * 0.08;
-      const path = document.createElementNS(SVG, 'path');
-      path.setAttribute('d', `M ${a.cx} ${a.cy} Q ${mx} ${my} ${b.cx} ${b.cy}`);
-      path.setAttribute('class', `lhm-edge lhm-edge-${kind}`);
-      svg.append(path);
+    const defs = document.createElementNS(SVG, 'defs');
+    const addMarker = (id, cls) => {
+      const m = document.createElementNS(SVG, 'marker');
+      m.setAttribute('id', id); m.setAttribute('viewBox', '0 0 10 10');
+      m.setAttribute('refX', '9'); m.setAttribute('refY', '5');
+      m.setAttribute('markerWidth', '6'); m.setAttribute('markerHeight', '6');
+      m.setAttribute('orient', 'auto-start-reverse');
+      const tri = document.createElementNS(SVG, 'path');
+      tri.setAttribute('d', 'M 0 1 L 10 5 L 0 9 z');
+      tri.setAttribute('class', cls);
+      m.append(tri); defs.append(m);
     };
-    for (const e of edgeList) drawEdge(e.from, e.to, e.kind || 'chain');
-    if (!edgeList.length) {
-      for (const [, pos] of positions) {
-        for (const p of pos.node.prerequisites || []) drawEdge(p, pos.node.id, 'prerequisite');
+    addMarker('lhm-arr-prereq', 'lhm-arrow-prereq');
+    addMarker('lhm-arr-chain', 'lhm-arrow-chain');
+    addMarker('lhm-arr-in', 'lhm-arrow-in');
+    addMarker('lhm-arr-out', 'lhm-arrow-out');
+    svg.append(defs);
+
+    const edgeEls = [];
+    for (const e of edges) {
+      const a = positions.get(e.from), b = positions.get(e.to);
+      if (!a || !b) continue;
+      let d;
+      if (b.x >= a.x + CARD_W - 4) {
+        // Left-to-right forward edge: right border -> left border
+        const x1 = a.x + CARD_W, y1 = a.cy, x2 = b.x - 2, y2 = b.cy;
+        const cOff = Math.max(36, (x2 - x1) * 0.45);
+        d = `M ${x1} ${y1} C ${x1 + cOff} ${y1}, ${x2 - cOff} ${y2}, ${x2} ${y2}`;
+      } else if (a.x >= b.x + CARD_W - 4) {
+        // Right-to-left backward edge: left border -> right border
+        const x1 = a.x, y1 = a.cy, x2 = b.x + CARD_W + 2, y2 = b.cy;
+        const cOff = Math.max(36, (x1 - x2) * 0.45);
+        d = `M ${x1} ${y1} C ${x1 - cOff} ${y1}, ${x2 + cOff} ${y2}, ${x2} ${y2}`;
+      } else {
+        // Same column: curve cleanly along right gutter
+        const x1 = a.x + CARD_W, y1 = a.cy, x2 = b.x + CARD_W + 2, y2 = b.cy;
+        const bulge = Math.min(48, Math.max(24, Math.abs(y2 - y1) * 0.25));
+        d = `M ${x1} ${y1} C ${x1 + bulge} ${y1}, ${x2 + bulge} ${y2}, ${x2} ${y2}`;
       }
+      const p = document.createElementNS(SVG, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('class', `lhm-edge lhm-edge-${e.kind}`);
+      p.setAttribute('marker-end', e.kind === 'prerequisite' ? 'url(#lhm-arr-prereq)' : 'url(#lhm-arr-chain)');
+      p.dataset.from = e.from; p.dataset.to = e.to; p.dataset.kind = e.kind;
+      svg.append(p);
+      edgeEls.push(p);
     }
     canvas.append(svg);
 
-    // Node cards with explicit 0/5–★ 5/5 badges
+    const cardMap = new Map();
+    const applyFocus = focusId => {
+      canvas.classList.toggle('lhm-has-focus', !!focusId);
+      const inNodes = new Set(), outNodes = new Set();
+      for (const p of edgeEls) {
+        const isIn = focusId && p.dataset.to === focusId;
+        const isOut = focusId && p.dataset.from === focusId;
+        p.classList.toggle('lhm-edge-in', !!isIn);
+        p.classList.toggle('lhm-edge-out', !!isOut);
+        if (isIn) { inNodes.add(p.dataset.from); p.setAttribute('marker-end', 'url(#lhm-arr-in)'); }
+        else if (isOut) { outNodes.add(p.dataset.to); p.setAttribute('marker-end', 'url(#lhm-arr-out)'); }
+        else p.setAttribute('marker-end', p.dataset.kind === 'prerequisite' ? 'url(#lhm-arr-prereq)' : 'url(#lhm-arr-chain)');
+      }
+      for (const [id, c] of cardMap) {
+        c.classList.toggle('lhm-focus-self', id === focusId);
+        c.classList.toggle('lhm-rel-in', inNodes.has(id));
+        c.classList.toggle('lhm-rel-out', outNodes.has(id));
+      }
+    };
+
     for (const [id, pos] of positions) {
       const n = pos.node;
       const card = el('button', undefined, `lhm-graph-node lhm-level-${n.level ?? 0}`);
@@ -234,11 +391,16 @@ export function mountGraphView(ctx, container, signal) {
       if (n.reviewDue) top.append(el('span', 'review', 'lhm-tag'));
       const title = el('span', n.title, 'lhm-graph-node-title');
       card.append(top, title);
+      card.addEventListener('mouseenter', () => applyFocus(id));
+      card.addEventListener('mouseleave', () => applyFocus(selected));
       card.addEventListener('click', () => { selected = selected === id ? null : id; render(current); });
+      cardMap.set(id, card);
       canvas.append(card);
     }
 
-    graphPane.replaceChildren(canvas);
+    if (selected && positions.has(selected)) applyFocus(selected);
+    scrollWrap.append(canvas);
+    graphPane.replaceChildren(controls, scrollWrap);
   }
 
   function render(snapshot) {

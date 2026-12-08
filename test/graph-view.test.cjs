@@ -144,7 +144,7 @@ test('an auto-drafted rubric is labelled as drafted automatically in the detail 
   x.cleanup();
 });
 
-test('graph mode renders interactive nodes with 0/5 to ★ 5/5 badges, edges, and opens detail inspector',async()=>{
+test('graph mode renders interactive nodes with 0/5 to ★ 5/5 badges, topological edges with arrowheads, focus highlight, and topic filter',async()=>{
   const rich={
     ...snapshot,
     nodes:[...snapshot.nodes, node('expert','Expert Topic','Algebra',5,{lastStudiedAt:t0,facets:['A','B']})],
@@ -158,11 +158,25 @@ test('graph mode renders interactive nodes with 0/5 to ★ 5/5 badges, edges, an
   assert.match(cards.find(c=>c.dataset.graphNodeId==='free').textContent,/0\/5/);
   assert.match(cards.find(c=>c.dataset.graphNodeId==='linear').textContent,/3\/5/);
   assert.match(cards.find(c=>c.dataset.graphNodeId==='expert').textContent,/★ 5\/5/);
-  assert.equal(x.container.querySelectorAll('.lhm-edge').length,1,'prerequisite edge drawn');
-  click(x,cards.find(c=>c.dataset.graphNodeId==='expert'));
+  const linearCard=cards.find(c=>c.dataset.graphNodeId==='linear');
+  const quadCard=cards.find(c=>c.dataset.graphNodeId==='quad');
+  assert.ok(parseInt(linearCard.style.left,10) < parseInt(quadCard.style.left,10),'parent placed left of dependent in layered layout');
+  const edges=[...x.container.querySelectorAll('.lhm-edge')];
+  assert.equal(edges.length,1,'prerequisite edge drawn');
+  assert.match(edges[0].getAttribute('marker-end'),/url\(#lhm-arr-prereq\)/,'directional arrowhead present');
+  // Clicking quad focuses its incoming edge from linear
+  click(x,quadCard);
+  assert.ok(x.container.querySelector('.lhm-graph-canvas').classList.contains('lhm-has-focus'));
+  assert.ok(x.container.querySelector('.lhm-edge').classList.contains('lhm-edge-in'));
+  assert.ok(x.container.querySelector('[data-graph-node-id="linear"]').classList.contains('lhm-rel-in'));
+  // Clicking expert opens its detail inspector
+  click(x,x.container.querySelector('[data-graph-node-id="expert"]'));
   const panel=x.container.querySelector('[data-detail]');
   assert.equal(panel.dataset.detail,'expert');
   assert.match(panel.textContent,/★ 5\/5 Mastery/);
+  // Topic filter narrows graph to one folder
+  click(x,x.container.querySelector('[data-topic="Biology"]'));
+  assert.equal(x.container.querySelectorAll('[data-graph-node-id]').length,1);
   x.cleanup();
 });
 
