@@ -63,7 +63,7 @@ test('same-ID statement changes invalidate mastery and approval but cosmetic tit
   h.handlers['graph-configure']({nodeId:'n_a',facets:['Recall'],rubricReviewed:true});
   for(let i=0;i<4;i++){
     const ref=submission(h,'semantic'+i,h.now()-(28-i*7)*day,'Task '+i);
-    const e=(await tool(h,ref.chatId).t.execute('c',evidence(ref.id,{mode:i===1?'composition':'recall'}))).details.event;
+    const e=(await tool(h,ref.chatId).t.execute('c',evidence(ref.id,{mode:i%2===1?'composition':'recall'}))).details.event;
     ids.push(e.id);h.handlers['graph-review']({eventId:e.id});
   }
   assert.equal(h.handlers['graph-report']().nodes[0].level,5);
@@ -329,7 +329,7 @@ test('mastery_query_nodes is compact and keyword-searchable',async t=>{
   assert.equal((await tool(h,'any','mastery_query_nodes').t.execute('q',{query:'broad concept'})).details.nodes.length,1,'all words must match');
 });
 
-test('prerequisite evidence requires explicit mapping and observed facet, never graph implication; removed sources invalidate credit',async t=>{
+test('prerequisite evidence requires explicit mapping and observed facet, never graph implication; deleted sessions preserve credit',async t=>{
   const h=setup(t);for(const nodeId of ['n_a','n_b'])h.handlers['graph-configure']({nodeId,facets:['Recall']});
   const ref=submission(h);const rec=tool(h,ref.chatId).t;
   await rec.execute('p',evidence(ref.id,{nodeId:'n_b'}));assert.equal(h.handlers['graph-report']().nodes[0].level,null);
@@ -338,8 +338,12 @@ test('prerequisite evidence requires explicit mapping and observed facet, never 
   const e=(await rec.execute('t',evidence(ref.id,{prerequisiteOf:'n_b'}))).details.event;
   assert.equal(e.prerequisiteOf,'n_b');assert.equal(h.handlers['graph-report']().nodes[0].level,2);
   assert.throws(()=>h.handlers['graph-configure']({nodeId:'n_a',prerequisites:['n_b']}),/cycle/i);
-  delete h.sessions[ref.chatId];const n=h.handlers['graph-report']().nodes[0];assert.equal(n.level,null);assert.equal(n.events[0].sourceValid,false);
-  assert.throws(()=>h.handlers['graph-review']({eventId:e.id}),/source|session/i);
+  delete h.sessions[ref.chatId];
+  const n=h.handlers['graph-report']().nodes[0];
+  assert.equal(n.level,2,'mastery persists after deleting originating session');
+  assert.equal(n.events[0].sourceValid,true);
+  assert.equal(n.events[0].sourceAvailable,false);
+  assert.doesNotThrow(()=>h.handlers['graph-review']({eventId:e.id}),'preserved evidence remains reviewable');
 });
 
 test('safe host notifications refresh model-free snapshot, coverage time stays separate, corrupt storage preserves last export',t=>{
@@ -378,7 +382,7 @@ test('transfer-only mastery needs five spaced checks; assisted checks cannot ear
   for(const nodeId of ['n_a','n_b','n_c'])h.handlers['graph-configure']({nodeId,facets:['Recall'],...(nodeId==='n_b'?{prerequisites:['n_a']}:{})});
   const offsets=[35,28,21,14,7];
   for(const [i,offset] of offsets.slice(0,4).entries()) {
-    const ref=submission(h,'transfer'+i,h.now()-offset*day,'Task '+i);const rec=tool(h,ref.chatId).t,mode=i===1?'composition':'recall';
+    const ref=submission(h,'transfer'+i,h.now()-offset*day,'Task '+i);const rec=tool(h,ref.chatId).t,mode=i%2===1?'composition':'recall';
     await rec.execute('p',evidence(ref.id,{nodeId:'n_b',mode}));
     await rec.execute('t',evidence(ref.id,{prerequisiteOf:'n_b',mode}));
     await rec.execute('a',evidence(ref.id,{nodeId:'n_c',hints:true,mode}));
@@ -989,3 +993,55 @@ test('review F6: a __proto__ node ID cannot bypass the fromNode cycle pre-check'
   await assert.rejects(()=>assess.execute('x',{nodeId:'__proto__',fromNode:'n_b',rubric:['Q one','Q two'],prerequisites:['n_b'],skills:[{skill:'Q one',shown:true,observed:'first the Q step'}],hints:false,revealed:false}),/cycle/i);
   assert.equal(fs.readFileSync(path.join(h.ctx.dataDirectory,'graph-mastery-state.json'),'utf8'),before,'nothing written');
 });
+
+test('total persistence: deleting all originating chat sessions preserves level 5 mastery, dates, and archiving',async t=>{
+  const h=setup(t),day=86400000;
+  h.handlers['graph-configure']({nodeId:'n_a',facets:['Recall','Apply']});
+  await checks(h,'n_a',['Recall','Apply'],[28,21,14,7],{modes:['recall','composition']});
+  const before=h.handlers['graph-report']().nodes[0];
+  assert.equal(before.level,5);
+  assert.ok(before.events.every(e=>e.sourceAvailable===true));
+  // Delete every single chat session from LearnHarness
+  for(const id of Object.keys(h.sessions))delete h.sessions[id];
+  const after=h.handlers['graph-report']().nodes[0];
+  assert.equal(after.level,5,'level 5 survives deleting all chats');
+  assert.equal(after.lastAssessedAt,before.lastAssessedAt);
+  assert.equal(after.lastStudiedAt,before.lastStudiedAt);
+  assert.equal(after.eventCount,before.eventCount);
+  assert.ok(after.events.every(e=>e.sourceValid===true&&e.sourceAvailable===false),'marked as archived/deleted session');
+  // Archiving (>180 days later) still preserves deleted-session checks in archive summary
+  h.setNow(h.now()+220*day);
+  h.handlers['graph-configure']({nodeId:'n_b',folder:'Trigger archive'});
+  const archived=h.handlers['graph-report']().nodes[0];
+  assert.equal(archived.level,2,'archived checks still establish baseline level and dates');
+  assert.equal(archived.lastAssessedAt,before.lastAssessedAt);
+  assert.equal(archived.eventCount,before.eventCount);
+});
+
+test('level 5 expert bar: requires >=2 advanced checks, >=2 distinct modes, 100% facets, unassisted, and drops below 5 on any recent miss',async t=>{
+  const h1=setup(t);
+  h1.handlers['graph-configure']({nodeId:'n_a',facets:['F1','F2']});
+  // 3 recall + 1 composition -> only 1 advanced check -> capped at Level 4
+  await checks(h1,'n_a',['F1','F2'],[28,21,14,7],{modes:['recall','recall','recall','composition'],prefix:'oneadv'});
+  assert.equal(h1.handlers['graph-report']().nodes[0].level,4,'one advanced check is not enough for Level 5');
+
+  const h2=setup(t);
+  h2.handlers['graph-configure']({nodeId:'n_a',facets:['F1','F2']});
+  // 4 composition checks -> only 1 distinct mode -> capped at Level 4
+  await checks(h2,'n_a',['F1','F2'],[28,21,14,7],{modes:['composition'],prefix:'onemode'});
+  assert.equal(h2.handlers['graph-report']().nodes[0].level,4,'single mode lacks cognitive diversity for Level 5');
+
+  const h3=setup(t);
+  h3.handlers['graph-configure']({nodeId:'n_a',facets:['F1','F2']});
+  // 2 discrimination + 2 composition across 21+ days -> Level 5!
+  await checks(h3,'n_a',['F1','F2'],[28,21,14,7],{modes:['discrimination','composition'],prefix:'expert'});
+  let n=h3.handlers['graph-report']().nodes[0];
+  assert.equal(n.level,5,'2 discrimination + 2 composition reaches expert Level 5');
+  assert.equal(n.facetStatus[0].advancedChecks,4);
+  // A single recent miss on ONE facet immediately drops Level 5 below 5
+  await checks(h3,'n_a',['F2'],[2],{correct:false,modes:['composition'],prefix:'miss'});
+  n=h3.handlers['graph-report']().nodes[0];
+  assert.ok(n.level<5,'recent miss drops node below Level 5');
+  assert.equal(n.reviewDue,true);
+});
+

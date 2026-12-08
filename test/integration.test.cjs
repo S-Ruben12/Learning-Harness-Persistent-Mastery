@@ -4,7 +4,7 @@ const {pathToFileURL}=require('node:url');
 const path=require('node:path');
 test('distribution advertises the graph-only release',()=>{
   const manifest=require('../dist/manifest.json');
-  assert.equal(manifest.version,'0.5.0');
+  assert.equal(manifest.version,'0.6.0');
   assert.doesNotMatch(manifest.description,/wiki|sync/i);
   assert.equal(manifest.minAppVersion,'0.7.0');
   assert.equal(manifest.backend,'combined.cjs');
@@ -24,11 +24,12 @@ test('packaged backend activates only the graph engine and cleans up',t=>{
   dispose();assert.equal(handlers['graph-report'],undefined);
   assert.equal(fs.existsSync(path.join(__dirname,'../dist/backend.cjs')),false);
 });
-test('frontend registers one Mastery view and its sidebar action',async()=>{
+test('frontend registers one Mastery view and its sidebar + graph actions',async()=>{
   const {activate}=await import(pathToFileURL(path.join(__dirname,'../dist/main.js')).href);
   const views=[],actions=[],places=[];
   activate({registerView:v=>views.push(v),registerAction:a=>actions.push(a),placeAction:p=>places.push(p),app:{openView(){}}});
   assert.deepEqual(views.map(v=>v.id),['mastery']);
   assert.ok(actions.find(v=>v.name==='Open Mastery'));
   assert.ok(places.find(p=>p.location==='sidebar'));
+  assert.ok(places.find(p=>p.location==='graph'));
 });

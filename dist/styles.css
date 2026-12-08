@@ -73,14 +73,67 @@
 .lhm-empty { padding: 24px 12px; color: var(--lhm-muted); }
 .lhm-legend { margin: 0; padding: 8px 12px; border-top: 1px solid var(--lhm-border); color: var(--lhm-muted); font-size: 11px; }
 
-/* Level marks: a quiet monochrome ramp, brighter as evidence grows */
-.lhm-level-0 { color: color-mix(in srgb, var(--lhm-muted) 45%, transparent); }
-.lhm-level-1 { color: color-mix(in srgb, var(--foreground, #e6e6e6) 35%, transparent); }
-.lhm-level-2 { color: color-mix(in srgb, var(--foreground, #e6e6e6) 50%, transparent); }
-.lhm-level-3 { color: color-mix(in srgb, var(--foreground, #e6e6e6) 68%, transparent); }
-.lhm-level-4 { color: color-mix(in srgb, var(--foreground, #e6e6e6) 84%, transparent); }
-.lhm-level-5 { color: var(--foreground, #e6e6e6); }
+/* View switcher (List / Graph) */
+.lhm-view-switch {
+  display: inline-flex; border: 1px solid var(--lhm-border); border-radius: 6px; overflow: hidden; flex-shrink: 0;
+}
+.lhm-switch-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 0;
+  background: transparent; color: var(--lhm-muted); font-size: 11px; cursor: pointer; white-space: nowrap;
+}
+.lhm-switch-btn:hover { background: color-mix(in srgb, var(--accent, #2a2a2a) 55%, transparent); color: var(--foreground, #e6e6e6); }
+.lhm-switch-btn.lhm-active { background: var(--accent, #2a2a2a); color: var(--foreground, #e6e6e6); font-weight: 600; }
+
+/* Explicit 0/5 to ★ 5/5 mastery badges */
+.lhm-score-pill {
+  display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.lhm-level-0 { color: color-mix(in srgb, var(--lhm-muted) 80%, transparent); }
+.lhm-level-1 { color: #e07a5f; }
+.lhm-level-2 { color: #e9b44c; }
+.lhm-level-3 { color: #64a6f2; }
+.lhm-level-4 { color: #4ec994; }
+.lhm-level-5 { color: #f6c945; }
 .lhm-nodename svg.lhm-level-5 circle, .lhm-nodename svg.lhm-level-4 circle { fill: currentColor; }
+
+/* Interactive visual Graph view */
+.lhm-graph-pane {
+  flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 8px;
+  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--lhm-border) 55%, transparent) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+.lhm-graph-canvas { position: relative; min-width: 100%; }
+.lhm-graph-cluster {
+  position: absolute; border: 1px dashed var(--lhm-border); border-radius: 10px;
+  background: color-mix(in srgb, var(--card, #1c1c1c) 40%, transparent); pointer-events: none;
+}
+.lhm-graph-cluster-label {
+  padding: 5px 10px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--lhm-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lhm-graph-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.lhm-edge { fill: none; stroke-width: 1.5; }
+.lhm-edge-prerequisite { stroke: color-mix(in srgb, var(--foreground, #e6e6e6) 45%, transparent); }
+.lhm-edge-chain { stroke: color-mix(in srgb, var(--lhm-muted) 45%, transparent); stroke-dasharray: 4 3; }
+.lhm-graph-node {
+  position: absolute; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 40%, var(--lhm-border));
+  background: var(--card, #1c1c1c); color: var(--foreground, #e6e6e6); text-align: left; cursor: pointer;
+  transition: transform .1s ease, border-color .12s ease, box-shadow .12s ease;
+}
+.lhm-graph-node:hover { transform: translateY(-1px); border-color: currentColor; box-shadow: 0 3px 10px rgba(0,0,0,.22); }
+.lhm-graph-node.lhm-selected { border-color: var(--foreground, #e6e6e6); box-shadow: 0 0 0 1px var(--foreground, #e6e6e6); }
+.lhm-graph-node-top { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 6px; }
+.lhm-graph-node-title {
+  width: 100%; font-size: 12px; font-weight: 500; color: var(--foreground, #e6e6e6);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Archived/deleted session indicator */
+.lhm-session-archived { font-style: italic; opacity: .85; }
 
 /* Detail panel */
 .lhm-detail {

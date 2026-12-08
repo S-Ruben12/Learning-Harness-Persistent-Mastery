@@ -38,23 +38,23 @@ test('opens as a closed folder list with average mastery, node count and last st
   assert.equal(nodeRows(x).length,0,'folders start closed');
   const algebra=folders(x)[0];
   assert.equal(algebra.querySelector('button').getAttribute('aria-expanded'),'false');
-  assert.equal(algebra.querySelector('[data-cell="mastery"]').textContent,'2.0');
+  assert.equal(algebra.querySelector('[data-cell="mastery"]').textContent,'2.0/5');
   assert.match(algebra.querySelector('[data-cell="mastery"]').getAttribute('title'),/2 of 3 nodes assessed/);
   assert.equal(algebra.querySelector('[data-cell="count"]').textContent,'3');
   assert.equal(algebra.querySelector('[data-cell="date"]').textContent,'2026-11-22');
-  assert.equal(folders(x)[1].querySelector('[data-cell="mastery"]').textContent,'4.0');
+  assert.equal(folders(x)[1].querySelector('[data-cell="mastery"]').textContent,'4.0/5');
   assert.ok(!/algebra starter/i.test(x.container.textContent));
   x.cleanup();
 });
-test('expanding a folder shows its nodes with level and last studied, escaped',async()=>{
+test('expanding a folder shows its nodes with explicit 0/5-5/5 badges and last studied, escaped',async()=>{
   const x = await setup(async()=>snapshot);
   click(x,folders(x)[0].querySelector('button'));
   assert.equal(folders(x)[0].querySelector('button').getAttribute('aria-expanded'),'true');
   const rows=nodeRows(x);assert.equal(rows.length,3);
   const linear=rows.find(r=>r.dataset.nodeId==='linear');
-  assert.equal(linear.querySelector('[data-cell="mastery"]').textContent,'3');
+  assert.equal(linear.querySelector('[data-cell="mastery"]').textContent,'3/5');
   assert.equal(linear.querySelector('[data-cell="date"]').textContent,'2026-11-20');
-  assert.equal(rows.find(r=>r.dataset.nodeId==='free').querySelector('[data-cell="mastery"]').textContent,'—');
+  assert.equal(rows.find(r=>r.dataset.nodeId==='free').querySelector('[data-cell="mastery"]').textContent,'0/5');
   assert.equal(x.container.querySelectorAll('script').length,0);
   click(x,folders(x)[0].querySelector('button'));
   assert.equal(nodeRows(x).length,0);
@@ -143,3 +143,52 @@ test('an auto-drafted rubric is labelled as drafted automatically in the detail 
   assert.match(x.container.querySelector('[data-detail]').textContent,/Drafted automatically/);
   x.cleanup();
 });
+
+test('graph mode renders interactive nodes with 0/5 to ★ 5/5 badges, edges, and opens detail inspector',async()=>{
+  const rich={
+    ...snapshot,
+    nodes:[...snapshot.nodes, node('expert','Expert Topic','Algebra',5,{lastStudiedAt:t0,facets:['A','B']})],
+    edges:[{from:'linear',to:'quad',kind:'prerequisite'}]
+  };
+  const x=await setup(async()=>rich);
+  const graphBtn=x.container.querySelector('[data-view="graph"]');
+  click(x,graphBtn);
+  const cards=[...x.container.querySelectorAll('[data-graph-node-id]')];
+  assert.equal(cards.length,5,'all nodes rendered in graph mode');
+  assert.match(cards.find(c=>c.dataset.graphNodeId==='free').textContent,/0\/5/);
+  assert.match(cards.find(c=>c.dataset.graphNodeId==='linear').textContent,/3\/5/);
+  assert.match(cards.find(c=>c.dataset.graphNodeId==='expert').textContent,/★ 5\/5/);
+  assert.equal(x.container.querySelectorAll('.lhm-edge').length,1,'prerequisite edge drawn');
+  click(x,cards.find(c=>c.dataset.graphNodeId==='expert'));
+  const panel=x.container.querySelector('[data-detail]');
+  assert.equal(panel.dataset.detail,'expert');
+  assert.match(panel.textContent,/★ 5\/5 Mastery/);
+  x.cleanup();
+});
+
+test('deleted or archived chat sessions show a clean French status label instead of failing',async()=>{
+  const archivedSnap={
+    ...snapshot,
+    nodes:[
+      node('linear','Linear equations','Algebra',3,{
+        facets:['Isolate'],
+        events:[
+          {id:'e_deleted',at:t0,facet:'Isolate',correct:true,independent:true,mode:'composition',sourceAvailable:false,source:{chatId:'chat_gone'}},
+          {id:'e_race',at:t0-day,facet:'Isolate',correct:true,independent:true,mode:'recall',sourceAvailable:true,source:{chatId:'chat_just_deleted'}}
+        ]
+      })
+    ]
+  };
+  const x=await setup(async()=>archivedSnap,{openSession:()=>{throw new Error('Session not found');}});
+  click(x,folders(x)[0].querySelector('button'));
+  click(x,nodeRows(x)[0]);
+  const panel=x.container.querySelector('[data-detail]');
+  assert.match(panel.textContent,/Session supprimée \/ archivée/);
+  const openBtn=[...panel.querySelectorAll('button')].find(b=>b.textContent==='Open session');
+  assert.ok(openBtn,'live-at-render session still offers Open session');
+  click(x,openBtn);
+  assert.equal([...panel.querySelectorAll('button')].filter(b=>b.textContent==='Open session').length,0,'failed open replaces button with archived label');
+  assert.equal(panel.querySelectorAll('.lhm-session-archived').length,2);
+  x.cleanup();
+});
+

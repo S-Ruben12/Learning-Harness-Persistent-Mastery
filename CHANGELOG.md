@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0: persistent mastery, visual 0–5 graph view, and expert-grade level 5
+
+- **Total persistence across deleted chats (append/merge):** deleting a LearnHarness chat session no longer invalidates or purges previously recorded mastery evidence. Scores, dates, and yearly archives survive session deletion permanently. Clicking or viewing evidence from a deleted session cleanly displays **"Session supprimée / archivée"** instead of failing.
+- **Explicit `0/5`–`★ 5/5` badges & interactive Graph view:** added a **List / Graph** view switcher in the Mastery tab displaying every node with color-coded `0/5`, `1/5`, `2/5`, `3/5`, `4/5`, and `★ 5/5` mastery badges, prerequisite/chain edges, and an interactive node inspector. Also placed the **Open Mastery** action directly in LearnHarness's native Graph toolbar (`location: "graph"`).
+- **Expert-grade Level 5 calibration:** Level 5 now strictly requires 100% of a node's rubric facets to have ≥4 unassisted independent successes (`independent: true`, `hints: false`, `revealed: false`, `selfReport: false`) on distinct tasks and days (≥5 if only via advanced work), including **≥2 in advanced cognitive modes** (`discrimination`/`composition`, never recall-only) across ≥2 distinct modes, over ≥21 days with a ≥7-day retention gap, recent (<45 days), and zero unrepaired misses (any recent `correct: false` immediately drops the node below Level 5 until independent re-validation).
+- **Build check:** added `npm run build` (`scripts/build.mjs`) to verify `dist/manifest.json`, required assets, and JS/CJS syntax before loading into LearnHarness.
+
 ## 0.5.0: every node gets a rubric
 
 - After LearnHarness adds nodes (and once for existing nodes), the plugin drafts their rubrics in the background with the user's cheap model slot, up to 12 nodes per call. Existing tutor and user rubrics are never replaced, and a draft that races a tutor or user rubric is dropped.

@@ -174,24 +174,30 @@ function markdown(snapshot) {
     'See [[learning/learning-progress|Learning Progress]] for the existing study-coverage record.','',
     '| Folder | Concept | Node ID | Level | Last studied (UTC) | Last assessed (UTC) | Review due | Evidence |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...snapshot.nodes.map(n=>`| ${esc(n.folder)} | ${esc(n.title)} | \`${n.id.replace(/[^A-Za-z0-9_:-]/g,c=>'&#'+c.charCodeAt(0)+';')}\` | ${n.level===null?'Unassessed':n.level+'/5 '+n.label+' (estimated)'} | ${date(n.lastStudiedAt)} | ${date(n.lastAssessedAt)} | ${n.reviewDue?'Yes':'No'} | ${esc(n.evidenceSummary)} |`),''].join('\n');
+    ...snapshot.nodes.map(n=>`| ${esc(n.folder)} | ${esc(n.title)} | \`${n.id.replace(/[^A-Za-z0-9_:-]/g,c=>'&#'+c.charCodeAt(0)+';')}\` | ${n.level===null?'0/5 Unassessed':n.level+'/5 '+n.label+' (estimated)'} | ${date(n.lastStudiedAt)} | ${date(n.lastAssessedAt)} | ${n.reviewDue?'Yes':'No'} | ${esc(n.evidenceSummary)} |`),''].join('\n');
 }
 function evaluateNode(node,rows,now,archived={count:0,lastAt:null,reviewed:0,lastReviewedAt:null,groups:[]}) {
   rows=rows.filter(e=>e.at<=now).sort((a,b)=>a.at-b.at);
   const current=rows.filter(e=>e.sourceValid&&e.mappingValid&&e.conceptValid&&e.rubricHash===hash(node.facets)&&!e.selfReport);
   const window=current.filter(e=>now-e.at<=120*DAY);
   const unique=xs=>{const tasks=new Set(),days=new Set();return xs.filter(e=>{const d=Math.floor(e.at/DAY);if(tasks.has(e.source.taskHash)||days.has(d))return false;tasks.add(e.source.taskHash);days.add(d);return true;});};
+  // Unassisted evidence only: independent, no hints, not revealed, not self-reported.
+  const unassisted=e=>e.correct===true&&e.independent===true&&e.hints===false&&e.revealed===false&&e.selfReport===false;
   const stats=node.facets.map(facet=>{
     const checks=window.filter(e=>e.facet===facet), miss=checks.filter(e=>!e.correct).at(-1)?.at??null;
-    const wins=unique(checks.filter(e=>e.correct&&e.independent&&e.at>(miss??-1)));
-    const reviewed=unique(checks.filter(e=>e.correct&&e.independent&&e.reviewed&&e.at>(miss??-1)));
+    const wins=unique(checks.filter(e=>unassisted(e)&&e.at>(miss??-1)));
+    const reviewed=unique(checks.filter(e=>unassisted(e)&&e.reviewed&&e.at>(miss??-1)));
     const direct=xs=>xs.some(e=>!e.prerequisiteOf);
     const spaced=xs=>xs.some((e,i)=>i>0&&e.at-xs[i-1].at>=7*DAY);
+    const advanced=xs=>xs.filter(e=>e.mode!=='recall');
     // Level 4: repeated independent success over at least a week.
     const proficient=xs=>xs.length>=(direct(xs)?3:4)&&xs.at(-1).at-xs[0].at>=7*DAY&&now-xs.at(-1).at<45*DAY;
-    // Level 5 (automatic estimate): distinct tasks/days, >=21-day span, >=2 modes, a >=7-day retention gap, fresh.
-    const mastered=xs=>xs.length>=(direct(xs)?4:5)&&xs.at(-1).at-xs[0].at>=21*DAY&&new Set(xs.map(e=>e.mode)).size>=2&&spaced(xs)&&now-xs.at(-1).at<45*DAY;
-    return {facet,independentChecks:wins.length,reviewedChecks:reviewed.length,lastSuccessAt:wins.at(-1)?.at??null,repairing:miss!==null&&wins.length<2,proficient:proficient(wins),masteryReady:mastered(wins)};
+    // Level 5 (expert professional mastery): 100% of facets, >=4 unassisted independent successes
+    // on distinct tasks & days (>=5 if only via advanced work), >=2 in advanced cognitive modes
+    // (discrimination/composition, never recall-only), >=2 distinct modes, >=21-day span,
+    // a >=7-day retention gap, fresh (<45 days), and zero unrepaired misses.
+    const mastered=xs=>xs.length>=(direct(xs)?4:5)&&advanced(xs).length>=2&&xs.at(-1).at-xs[0].at>=21*DAY&&new Set(xs.map(e=>e.mode)).size>=2&&spaced(xs)&&now-xs.at(-1).at<45*DAY;
+    return {facet,independentChecks:wins.length,advancedChecks:advanced(wins).length,reviewedChecks:reviewed.length,lastSuccessAt:wins.at(-1)?.at??null,repairing:miss!==null&&wins.length<2,hasRecentMiss:miss!==null,proficient:proficient(wins),masteryReady:mastered(wins)};
   });
   // Archived checks (older than the scoring window) keep their verified-at-archive
   // eligibility as a summary: they set the baseline and assessment date, never a facet level.
@@ -205,7 +211,7 @@ function evaluateNode(node,rows,now,archived={count:0,lastAt:null,reviewed:0,las
   const reviewDue=assessed!==null&&(now-assessed>=45*DAY||stats.some(s=>s.repairing||(s.lastSuccessAt!==null&&now-s.lastSuccessAt>=45*DAY)));
   if(reviewDue&&level>2)level=2;
   const reviews=rows.filter(e=>e.reviewed),reviewTimes=[...reviews.map(e=>e.reviewedAt),...(archived.lastReviewedAt!==null?[archived.lastReviewedAt]:[])],reviewedCount=reviews.length+archived.reviewed;
-  return {...node,level,label:LABELS[level]||'Unassessed',lastAssessedAt:assessed,lastReviewedAt:reviewTimes.length?Math.max(...reviewTimes):null,lastVerifiedAt:null,reviewDue,events:rows.slice().reverse().slice(0,30),eventCount:rows.length+archived.count,archivedCount:archived.count,facetStatus:stats,evidenceSummary:(rows.length||archived.count)?`${rows.length+archived.count} tutor-estimated facet checks`+(archived.count?` (${archived.count} older checks archived)`:'')+`; ${reviewedCount} human reviewed (informational). Not machine verified.`:'No scored learner evidence.',estimated:level!==null,reason:(level===null?'':ESTIMATE+' ')+(level===5?'Every rubric facet has at least four independent successes on distinct tasks and days over 21+ days, in two or more modes, with a 7+ day retention gap and recent success.':reviewDue?'Review due: reassess stale evidence or repair a miss; this is not proof of forgetting.':level===4?'Repeated independent successes over at least a week; level 5 needs longer spacing, more distinct tasks and two assessment modes.':level===null?'No eligible scored learner evidence for the current rubric. Coverage is not mastery.':'More independent checks on distinct days and tasks are needed for every rubric facet.')};
+  return {...node,level,label:LABELS[level]||'Unassessed',lastAssessedAt:assessed,lastReviewedAt:reviewTimes.length?Math.max(...reviewTimes):null,lastVerifiedAt:null,reviewDue,events:rows.slice().reverse().slice(0,30),eventCount:rows.length+archived.count,archivedCount:archived.count,facetStatus:stats,evidenceSummary:(rows.length||archived.count)?`${rows.length+archived.count} tutor-estimated facet checks`+(archived.count?` (${archived.count} older checks archived)`:'')+`; ${reviewedCount} human reviewed (informational). Not machine verified.`:'No scored learner evidence.',estimated:level!==null,reason:(level===null?'':ESTIMATE+' ')+(level===5?'Every rubric facet has at least four unassisted independent successes on distinct tasks and days over 21+ days, including at least two in advanced modes (discrimination/composition) across two or more modes, with a 7+ day retention gap, recent success, and no unrepaired misses.':reviewDue?'Review due: reassess stale evidence or repair a miss; this is not proof of forgetting.':level===4?'Repeated independent successes over at least a week; level 5 requires 100% of facets to reach 4+ unassisted successes over 21+ days with at least two in advanced modes (discrimination/composition), two or more modes, a 7+ day retention gap, and no recent misses.':level===null?'No eligible scored learner evidence for the current rubric. Coverage is not mastery.':'More independent checks on distinct days and tasks are needed for every rubric facet.')};
 }
 function activateGraph(ctx,{now=Date.now,draftDelayMs=15000,draftMaxStateBytes=MAX_BYTES/2}={}) {
   const unregister=[];
@@ -221,17 +227,21 @@ function activateGraph(ctx,{now=Date.now,draftDelayMs=15000,draftMaxStateBytes=M
     lookup.failed=failed;return lookup;
   }
   // Re-verify each saved answer once per pass, even when it backs several rubric items.
+  // Append/merge persistence: if an originating chat session has been deleted, keep the
+  // already-recorded evidence permanently valid and mark sourceAvailable: false for the UI.
   function validator(state,lookup,at){
     const memo=new Map();
     return e=>{
+      const chat=lookup(e.source.chatId);
+      const mappingValid=!e.prerequisiteOf||(own(state.config,e.prerequisiteOf)&&state.config[e.prerequisiteOf].prerequisites?.includes(e.nodeId)===true);
+      if(chat===null)return {sourceValid:true,mappingValid,sourceAvailable:false};
       const key=e.source.chatId+'\u0000'+e.source.messageId;
       if(!memo.has(key)){let src=null;try{src=sourceOf(lookup,e.source.chatId,e.source.messageId,at);}catch{src=null;}memo.set(key,src);}
       const src=memo.get(key);
       const taskOk=!!src&&(src.source.taskHash===e.source.taskHash||(src.legacyTaskHash!==undefined&&src.legacyTaskHash===e.source.taskHash));
       const sourceValid=!!src&&src.at===e.at&&src.source.digest===e.source.digest&&taskOk;
-      const mappingValid=!e.prerequisiteOf||(own(state.config,e.prerequisiteOf)&&state.config[e.prerequisiteOf].prerequisites?.includes(e.nodeId)===true);
       // Score older (0.3.x) checks under the current task identity so the same task is never counted twice.
-      return sourceValid&&src.source.taskHash!==e.source.taskHash?{sourceValid,mappingValid,source:{...e.source,taskHash:src.source.taskHash}}:{sourceValid,mappingValid};
+      return sourceValid&&src.source.taskHash!==e.source.taskHash?{sourceValid,mappingValid,sourceAvailable:true,source:{...e.source,taskHash:src.source.taskHash}}:{sourceValid,mappingValid,sourceAvailable:true};
     };
   }
   const NOFOLLOW=fs.constants.O_NOFOLLOW||0;
@@ -449,8 +459,11 @@ function activateGraph(ctx,{now=Date.now,draftDelayMs=15000,draftMaxStateBytes=M
     object(input,['eventId']);text(input.eventId);
     const state=read(),event=state.events.find(e=>e.id===input.eventId);
     if(!event)throw new Error('Unknown evidence event. It may have been archived; archived checks keep their review history but cannot be reviewed again.');
-    const src=sourceOf(live,event.source.chatId,event.source.messageId,now());
-    if(src.at!==event.at||src.source.digest!==event.source.digest||(src.source.taskHash!==event.source.taskHash&&src.legacyTaskHash!==event.source.taskHash))throw new Error('Source changed; cannot approve this evidence.');
+    const chat=live(event.source.chatId);
+    if(chat!==null){
+      const src=sourceOf(live,event.source.chatId,event.source.messageId,now());
+      if(src.at!==event.at||src.source.digest!==event.source.digest||(src.source.taskHash!==event.source.taskHash&&src.legacyTaskHash!==event.source.taskHash))throw new Error('Source changed; cannot approve this evidence.');
+    }
     const cfg=state.config[event.nodeId];if(!cfg||event.rubricHash!==hash(cfg.facets||[]))throw new Error('Rubric changed; reassess against current rubric.');
     const node=ctx.learning.graph().propositions.find(n=>n.id===event.nodeId);
     if(!node||cfg.conceptHash!==conceptHash(node)||event.conceptHash!==cfg.conceptHash)throw new Error('Concept changed or legacy evidence; reassess against current statement.');
@@ -578,10 +591,14 @@ function activateGraph(ctx,{now=Date.now,draftDelayMs=15000,draftMaxStateBytes=M
         if(late)n.evidenceSummary='No scored learner evidence yet. This node was added after the last tutor turn of its session, so it could not be assessed then. Continue that session and the tutor can assess the saved answer, or ask for a fresh check.';
       }
     }
-    const snapshot={schemaVersion:1,generatedAt:new Date(now()).toISOString(),nodes};
+    const nodeIds=new Set(nodes.map(n=>n.id)),edgeSeen=new Set(),edges=[];
+    const addEdge=(from,to,kind)=>{if(!nodeIds.has(from)||!nodeIds.has(to)||from===to)return;const k=`${from}\u0000${to}\u0000${kind}`;if(!edgeSeen.has(k)){edgeSeen.add(k);edges.push({from,to,kind});}};
+    for(const n of nodes)for(const p of n.prerequisites||[])addEdge(p,n.id,'prerequisite');
+    for(const c of g.chains||[])if(c&&Array.isArray(c.premises)&&typeof c.conclusion==='string')for(const p of c.premises)addEdge(p,c.conclusion,'chain');
+    const snapshot={schemaVersion:1,generatedAt:new Date(now()).toISOString(),nodes,edges};
     // Only touch the file when mastery content changed, so external file watchers are not woken by every report.
-    const body=JSON.stringify(nodes),file=path.join(ctx.dataDirectory,'mastery-snapshot.json');
-    if(writtenNodes===null){try{if(safeFile(file))writtenNodes=JSON.stringify(JSON.parse(fs.readFileSync(file,'utf8')).nodes);}catch{writtenNodes=null;}}
+    const body=JSON.stringify({nodes,edges}),file=path.join(ctx.dataDirectory,'mastery-snapshot.json');
+    if(writtenNodes===null){try{if(safeFile(file)){const prev=JSON.parse(fs.readFileSync(file,'utf8'));writtenNodes=JSON.stringify({nodes:prev.nodes,edges:prev.edges||[]});}}catch{writtenNodes=null;}}
     if(body!==writtenNodes||!safeFile(file)){atomic(ctx.dataDirectory,'mastery-snapshot.json',snapshot);writtenNodes=body;}
     return snapshot;
   }

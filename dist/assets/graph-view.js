@@ -1,4 +1,4 @@
-// LearnHarness-styled Mastery view: closed topic folders, node rows, detail panel.
+// LearnHarness-styled Mastery view: folder table, interactive mastery graph with 0/5–★ 5/5 node badges, and detail inspector.
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
   chevron: ['M9 18l6-6-6-6'],
@@ -8,6 +8,8 @@ const ICONS = {
   fileText: ['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z', 'M14 2v4a2 2 0 0 0 2 2h4', 'M10 9H8', 'M16 13H8', 'M16 17H8'],
   braces: ['M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1', 'M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1'],
   close: ['M18 6 6 18', 'm6 6 12 12'],
+  list: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
+  graph: ['M6 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0', 'M18 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0', 'M12 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0', 'M8 6h8', 'M7.2 7.6l3.6 8.8', 'M16.8 7.6l-3.6 8.8'],
   dot: [],
 };
 function icon(name, cls = 'lhm-icon') {
@@ -26,9 +28,21 @@ const el = (tag, text, cls) => {
   return node;
 };
 const day = v => (v === null || v === undefined || !Number.isFinite(v)) ? '—' : new Date(v).toISOString().slice(0, 10);
-const LABELS = ['', 'Novice', 'Developing', 'Competent', 'Proficient', 'Mastery'];
-const levelText = n => n.level === null || n.level === undefined ? 'Unassessed' : `${n.level}/5 ${n.label || LABELS[n.level]}`;
-const MODES = { recall: 'Recall', application: 'Application', explanation: 'Explanation', transfer: 'Transfer', composition: 'Composition', diagnosis: 'Diagnosis' };
+const LABELS = ['Unassessed', 'Novice', 'Developing', 'Competent', 'Proficient', 'Mastery'];
+const scoreText = n => {
+  if (!Number.isInteger(n.level)) return '0/5';
+  return n.level === 5 ? '★ 5/5' : `${n.level}/5`;
+};
+const levelText = n => {
+  if (!Number.isInteger(n.level)) return '0/5 Unassessed';
+  return `${n.level === 5 ? '★ ' : ''}${n.level}/5 ${n.label || LABELS[n.level]}`;
+};
+const scorePill = n => {
+  const pill = el('span', scoreText(n), `lhm-score-pill lhm-level-${n.level ?? 0}`);
+  pill.title = levelText(n);
+  return pill;
+};
+const MODES = { recall: 'Recall', discrimination: 'Discrimination', application: 'Application', explanation: 'Explanation', transfer: 'Transfer', composition: 'Composition', diagnosis: 'Diagnosis' };
 
 export function mountGraphView(ctx, container, signal) {
   const page = el('section', undefined, 'lh-mastery');
@@ -36,24 +50,51 @@ export function mountGraphView(ctx, container, signal) {
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search topics and nodes'; search.setAttribute('aria-label', 'Search learning nodes');
   const dueLabel = el('label', undefined, 'lhm-toggle'), due = el('input'); due.type = 'checkbox'; due.name = 'due';
   dueLabel.append(due, el('span', 'Due for review'));
+
+  const viewSwitch = el('div', undefined, 'lhm-view-switch');
+  viewSwitch.setAttribute('role', 'group');
+  viewSwitch.setAttribute('aria-label', 'Display mode');
+  const listBtn = el('button', undefined, 'lhm-switch-btn lhm-active');
+  listBtn.type = 'button'; listBtn.dataset.view = 'list'; listBtn.setAttribute('aria-pressed', 'true');
+  listBtn.append(icon('list'), el('span', 'List'));
+  const graphBtn = el('button', undefined, 'lhm-switch-btn');
+  graphBtn.type = 'button'; graphBtn.dataset.view = 'graph'; graphBtn.setAttribute('aria-pressed', 'false');
+  graphBtn.append(icon('graph'), el('span', 'Graph'));
+  viewSwitch.append(listBtn, graphBtn);
+
   const status = el('span', '', 'lhm-status'); status.setAttribute('role', 'status');
   const tools = el('div', undefined, 'lhm-tools');
-  bar.append(search, dueLabel, status, tools);
+  bar.append(search, dueLabel, viewSwitch, status, tools);
   const layout = el('div', undefined, 'lhm-layout');
   const table = el('div', undefined, 'lhm-table');
   const header = el('div', undefined, 'lhm-header');
   header.append(el('span', 'Name', 'lhm-grow'), el('span', 'Mastery', 'lhm-cell lhm-w-mastery'), el('span', 'Nodes', 'lhm-cell lhm-w-count'), el('span', 'Last studied', 'lhm-cell lhm-w-date'));
   const body = el('div', undefined, 'lhm-body');
   table.append(header, body);
-  const legend = el('p', '1 Novice · 2 Developing · 3 Competent · 4 Proficient · 5 Mastery — automatic tutor estimates, not certification. — means unassessed.', 'lhm-legend');
-  layout.append(table);
+  const graphPane = el('div', undefined, 'lhm-graph-pane');
+  graphPane.hidden = true;
+  const legend = el('p', '0/5 Unassessed · 1/5 Novice · 2/5 Developing · 3/5 Competent · 4/5 Proficient · ★ 5/5 Expert Mastery — automatic tutor estimates, persistent across deleted chats.', 'lhm-legend');
+  layout.append(table, graphPane);
   page.append(bar, layout, legend);
   container.append(page);
 
-  let alive = !signal.aborted, current = null, generation = 0, selected = null;
+  let alive = !signal.aborted, current = null, generation = 0, selected = null, viewMode = 'list';
   const expanded = new Set();
   const urls = new Set();
   const fail = error => { if (alive) status.textContent = String(error?.message || error); };
+
+  function setViewMode(mode) {
+    viewMode = mode;
+    listBtn.classList.toggle('lhm-active', mode === 'list');
+    graphBtn.classList.toggle('lhm-active', mode === 'graph');
+    listBtn.setAttribute('aria-pressed', String(mode === 'list'));
+    graphBtn.setAttribute('aria-pressed', String(mode === 'graph'));
+    table.hidden = mode !== 'list';
+    graphPane.hidden = mode !== 'graph';
+    if (current) render(current);
+  }
+  listBtn.addEventListener('click', () => setViewMode('list'));
+  graphBtn.addEventListener('click', () => setViewMode('graph'));
 
   async function refresh() {
     const version = ++generation;
@@ -99,69 +140,176 @@ export function mountGraphView(ctx, container, signal) {
   }
   function folderSummary(nodes) {
     const assessed = nodes.filter(n => Number.isInteger(n.level));
-    const avg = assessed.length ? (assessed.reduce((s, n) => s + n.level, 0) / assessed.length).toFixed(1) : '—';
+    const avg = assessed.length ? `${(assessed.reduce((s, n) => s + n.level, 0) / assessed.length).toFixed(1)}/5` : '0/5';
     const latest = nodes.reduce((m, n) => Number.isFinite(n.lastStudiedAt) && n.lastStudiedAt > m ? n.lastStudiedAt : m, -Infinity);
     return { avg, assessed: assessed.length, latest: latest === -Infinity ? null : latest };
   }
   const cell = (name, text, width, title) => { const c = el('span', text, `lhm-cell ${width}`); c.dataset.cell = name; if (title) c.title = title; return c; };
 
+  function renderGraphCanvas(snapshot, groups) {
+    if (!groups.length) {
+      graphPane.replaceChildren(el('p', snapshot.nodes.length ? 'No matching nodes.' : 'No learning nodes yet. Start a session to begin.', 'lhm-empty'));
+      return;
+    }
+    const CARD_W = 212, CARD_H = 68, GAP_X = 24, GAP_Y = 20, PAD_X = 24, PAD_Y = 20, COLS = 3, HEADER_H = 26, CLUSTER_GAP = 32;
+    const positions = new Map();
+    const clusterBoxes = [];
+    let y = PAD_Y;
+    let maxRight = PAD_X + COLS * CARD_W + (COLS - 1) * GAP_X + PAD_X;
+
+    for (const [folderName, nodes] of groups) {
+      const startY = y;
+      y += HEADER_H;
+      nodes.forEach((n, idx) => {
+        const col = idx % COLS;
+        const row = Math.floor(idx / COLS);
+        const x = PAD_X + col * (CARD_W + GAP_X);
+        const ny = y + row * (CARD_H + GAP_Y);
+        positions.set(n.id, { x, y: ny, cx: x + CARD_W / 2, cy: ny + CARD_H / 2, node: n });
+        if (x + CARD_W + PAD_X > maxRight) maxRight = x + CARD_W + PAD_X;
+      });
+      const rowsUsed = Math.ceil(nodes.length / COLS);
+      const endY = y + rowsUsed * CARD_H + Math.max(0, rowsUsed - 1) * GAP_Y;
+      clusterBoxes.push({ name: folderName, count: nodes.length, summary: folderSummary(nodes), x: PAD_X - 10, y: startY, w: maxRight - 2 * PAD_X + 20, h: endY - startY + 12 });
+      y = endY + CLUSTER_GAP;
+    }
+
+    const canvasW = maxRight;
+    const canvasH = Math.max(y + PAD_Y, 240);
+    const canvas = el('div', undefined, 'lhm-graph-canvas');
+    canvas.style.width = `${canvasW}px`;
+    canvas.style.height = `${canvasH}px`;
+
+    // Cluster background cards
+    for (const c of clusterBoxes) {
+      const box = el('div', undefined, 'lhm-graph-cluster');
+      box.style.left = `${c.x}px`; box.style.top = `${c.y}px`; box.style.width = `${c.w}px`; box.style.height = `${c.h}px`;
+      const lbl = el('div', `${c.name} · ${c.summary.avg} (${c.count})`, 'lhm-graph-cluster-label');
+      box.append(lbl);
+      canvas.append(box);
+    }
+
+    // SVG edges (prerequisites + graph chains)
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'lhm-graph-edges');
+    svg.setAttribute('width', String(canvasW));
+    svg.setAttribute('height', String(canvasH));
+    svg.setAttribute('viewBox', `0 0 ${canvasW} ${canvasH}`);
+    const edgeList = Array.isArray(snapshot.edges) ? snapshot.edges : [];
+    const seen = new Set();
+    const drawEdge = (from, to, kind) => {
+      const a = positions.get(from), b = positions.get(to);
+      if (!a || !b || from === to) return;
+      const key = `${from}\u0000${to}\u0000${kind}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const dx = b.cx - a.cx, dy = b.cy - a.cy;
+      const mx = (a.cx + b.cx) / 2 - dy * 0.08, my = (a.cy + b.cy) / 2 + dx * 0.08;
+      const path = document.createElementNS(SVG, 'path');
+      path.setAttribute('d', `M ${a.cx} ${a.cy} Q ${mx} ${my} ${b.cx} ${b.cy}`);
+      path.setAttribute('class', `lhm-edge lhm-edge-${kind}`);
+      svg.append(path);
+    };
+    for (const e of edgeList) drawEdge(e.from, e.to, e.kind || 'chain');
+    if (!edgeList.length) {
+      for (const [, pos] of positions) {
+        for (const p of pos.node.prerequisites || []) drawEdge(p, pos.node.id, 'prerequisite');
+      }
+    }
+    canvas.append(svg);
+
+    // Node cards with explicit 0/5–★ 5/5 badges
+    for (const [id, pos] of positions) {
+      const n = pos.node;
+      const card = el('button', undefined, `lhm-graph-node lhm-level-${n.level ?? 0}`);
+      card.type = 'button';
+      card.dataset.graphNodeId = id;
+      card.dataset.level = String(n.level ?? 0);
+      if (id === selected) card.classList.add('lhm-selected');
+      card.style.left = `${pos.x}px`; card.style.top = `${pos.y}px`;
+      card.style.width = `${CARD_W}px`; card.style.height = `${CARD_H}px`;
+      card.title = `${n.title} — ${levelText(n)}`;
+      const top = el('div', undefined, 'lhm-graph-node-top');
+      top.append(scorePill(n));
+      if (n.reviewDue) top.append(el('span', 'review', 'lhm-tag'));
+      const title = el('span', n.title, 'lhm-graph-node-title');
+      card.append(top, title);
+      card.addEventListener('click', () => { selected = selected === id ? null : id; render(current); });
+      canvas.append(card);
+    }
+
+    graphPane.replaceChildren(canvas);
+  }
+
   function render(snapshot) {
     current = snapshot;
     const byId = new Map(snapshot.nodes.map(n => [n.id, n]));
     if (selected && !byId.has(selected)) selected = null;
-    const searching = search.value.trim() !== '';
-    const rows = [];
-    for (const [name, nodes] of groupsOf(snapshot)) {
-      const open = searching || expanded.has(name);
-      const group = el('div', undefined, 'lhm-group'); group.dataset.folder = name;
-      const row = el('div', undefined, 'lhm-row lhm-folder');
-      const toggle = el('button', undefined, 'lhm-disclosure'); toggle.type = 'button';
-      toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${name}`);
-      const chevron = icon('chevron', 'lhm-icon lhm-chevron'); if (open) chevron.classList.add('lhm-open');
-      toggle.append(chevron, icon(open ? 'bookOpen' : 'book', 'lhm-icon lhm-muted'), el('span', name, 'lhm-name lhm-grow'));
-      const s = folderSummary(nodes);
-      row.append(toggle,
-        cell('mastery', s.avg, 'lhm-w-mastery', `Average of assessed nodes: ${s.assessed} of ${nodes.length} nodes assessed`),
-        cell('count', String(nodes.length), 'lhm-w-count'),
-        cell('date', day(s.latest), 'lhm-w-date'));
-      toggle.addEventListener('click', () => {
-        if (searching) return;
-        if (expanded.has(name)) expanded.delete(name); else expanded.add(name);
-        render(current);
-      });
-      group.append(row);
-      if (open) {
-        const list = el('div', undefined, 'lhm-children');
-        for (const n of nodes) {
-          const r = el('div', undefined, 'lhm-row lhm-node'); r.dataset.nodeId = n.id;
-          r.setAttribute('role', 'button'); r.tabIndex = 0;
-          if (n.id === selected) r.classList.add('lhm-selected');
-          const name = el('span', undefined, 'lhm-grow lhm-nodename');
-          const mark = icon('dot', `lhm-icon lhm-level-${n.level ?? 0}`);
-          const label = el('span', n.title, 'lhm-name'); label.title = n.title;
-          name.append(mark, label);
-          if (n.reviewDue) name.append(el('span', 'review', 'lhm-tag'));
-          r.append(name,
-            cell('mastery', Number.isInteger(n.level) ? String(n.level) : '—', 'lhm-w-mastery', levelText(n)),
-            cell('count', '', 'lhm-w-count'),
-            cell('date', day(n.lastStudiedAt), 'lhm-w-date'));
-          const choose = () => { selected = selected === n.id ? null : n.id; render(current); };
-          r.addEventListener('click', choose);
-          r.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
-          list.append(r);
+    const groups = groupsOf(snapshot);
+    if (viewMode === 'graph') {
+      renderGraphCanvas(snapshot, groups);
+    } else {
+      const searching = search.value.trim() !== '';
+      const rows = [];
+      for (const [name, nodes] of groups) {
+        const open = searching || expanded.has(name);
+        const group = el('div', undefined, 'lhm-group'); group.dataset.folder = name;
+        const row = el('div', undefined, 'lhm-row lhm-folder');
+        const toggle = el('button', undefined, 'lhm-disclosure'); toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${name}`);
+        const chevron = icon('chevron', 'lhm-icon lhm-chevron'); if (open) chevron.classList.add('lhm-open');
+        toggle.append(chevron, icon(open ? 'bookOpen' : 'book', 'lhm-icon lhm-muted'), el('span', name, 'lhm-name lhm-grow'));
+        const s = folderSummary(nodes);
+        row.append(toggle,
+          cell('mastery', s.avg, 'lhm-w-mastery', `Average of assessed nodes: ${s.assessed} of ${nodes.length} nodes assessed`),
+          cell('count', String(nodes.length), 'lhm-w-count'),
+          cell('date', day(s.latest), 'lhm-w-date'));
+        toggle.addEventListener('click', () => {
+          if (searching) return;
+          if (expanded.has(name)) expanded.delete(name); else expanded.add(name);
+          render(current);
+        });
+        group.append(row);
+        if (open) {
+          const list = el('div', undefined, 'lhm-children');
+          for (const n of nodes) {
+            const r = el('div', undefined, 'lhm-row lhm-node'); r.dataset.nodeId = n.id;
+            r.setAttribute('role', 'button'); r.tabIndex = 0;
+            if (n.id === selected) r.classList.add('lhm-selected');
+            const nameEl = el('span', undefined, 'lhm-grow lhm-nodename');
+            const mark = icon('dot', `lhm-icon lhm-level-${n.level ?? 0}`);
+            const label = el('span', n.title, 'lhm-name'); label.title = n.title;
+            nameEl.append(mark, label);
+            if (n.reviewDue) nameEl.append(el('span', 'review', 'lhm-tag'));
+            const mCell = cell('mastery', undefined, 'lhm-w-mastery', levelText(n));
+            mCell.append(scorePill(n));
+            r.append(nameEl,
+              mCell,
+              cell('count', '', 'lhm-w-count'),
+              cell('date', day(n.lastStudiedAt), 'lhm-w-date'));
+            const choose = () => { selected = selected === n.id ? null : n.id; render(current); };
+            r.addEventListener('click', choose);
+            r.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
+            list.append(r);
+          }
+          group.append(list);
         }
-        group.append(list);
+        rows.push(group);
       }
-      rows.push(group);
+      if (!rows.length) rows.push(el('p', snapshot.nodes.length ? 'No matching nodes.' : 'No learning nodes yet. Start a session to begin.', 'lhm-empty'));
+      body.replaceChildren(...rows);
     }
-    if (!rows.length) rows.push(el('p', snapshot.nodes.length ? 'No matching nodes.' : 'No learning nodes yet. Start a session to begin.', 'lhm-empty'));
-    body.replaceChildren(...rows);
     layout.querySelector('.lhm-detail')?.remove();
     if (selected) layout.append(detail(byId.get(selected), byId));
     status.textContent = `${snapshot.nodes.length} nodes · ${day(Date.parse(snapshot.generatedAt))}`;
   }
 
   function section(title, ...children) { const s = el('section', undefined, 'lhm-section'); s.append(el('h3', title), ...children); return s; }
+  function archivedLabel() {
+    const span = el('span', 'Session supprimée / archivée', 'lhm-muted lhm-session-archived');
+    span.title = 'La session de chat d\'origine a été supprimée ; cette preuve de maîtrise reste conservée définitivement.';
+    return span;
+  }
   function detail(n, byId) {
     const panel = el('aside', undefined, 'lhm-detail'); panel.dataset.detail = n.id;
     const head = el('div', undefined, 'lhm-detail-head');
@@ -185,11 +333,12 @@ export function mountGraphView(ctx, container, signal) {
     panel.append(facts);
 
     const facetList = el('ul', undefined, 'lhm-list');
-    const status = new Map((n.facetStatus || []).map(f => [f.facet, f]));
+    const statusMap = new Map((n.facetStatus || []).map(f => [f.facet, f]));
     for (const facet of n.facets || []) {
-      const f = status.get(facet) || {};
+      const f = statusMap.get(facet) || {};
       const state = f.repairing ? 'repairing after a miss' : f.masteryReady ? 'mastery evidence' : f.proficient ? 'proficient' : (f.independentChecks ? 'building' : 'no evidence');
-      const li = el('li'); li.append(el('span', facet, 'lhm-name'), el('span', `${f.independentChecks ?? 0} checks · ${state} · last ${day(f.lastSuccessAt)}`, 'lhm-muted'));
+      const adv = Number.isInteger(f.advancedChecks) ? ` (${f.advancedChecks} adv)` : '';
+      const li = el('li'); li.append(el('span', facet, 'lhm-name'), el('span', `${f.independentChecks ?? 0} checks${adv} · ${state} · last ${day(f.lastSuccessAt)}`, 'lhm-muted'));
       facetList.append(li);
     }
     panel.append(section('Rubric', (n.facets || []).length ? facetList : el('p', 'No rubric yet.', 'lhm-muted')));
@@ -209,9 +358,23 @@ export function mountGraphView(ctx, container, signal) {
       const flags = [e.correct ? 'correct' : 'missed', e.independent ? 'independent' : 'assisted', MODES[e.mode] || e.mode, e.prerequisiteOf ? 'via advanced work' : null].filter(Boolean).join(' · ');
       li.append(el('span', `${day(e.at)} · ${e.facet}`, 'lhm-name'), el('span', flags, 'lhm-muted'));
       if (e.source?.chatId) {
-        const open = el('button', 'Open session', 'lhm-link'); open.type = 'button';
-        open.addEventListener('click', () => { if (alive) ctx.app.openSession(e.source.chatId); });
-        li.append(open);
+        if (e.sourceAvailable === false) {
+          li.append(archivedLabel());
+        } else {
+          const open = el('button', 'Open session', 'lhm-link'); open.type = 'button';
+          open.addEventListener('click', () => {
+            if (!alive) return;
+            try {
+              const res = ctx.app.openSession(e.source.chatId);
+              if (res && typeof res.catch === 'function') {
+                res.catch(() => { if (alive) open.replaceWith(archivedLabel()); });
+              }
+            } catch {
+              open.replaceWith(archivedLabel());
+            }
+          });
+          li.append(open);
+        }
       }
       ev.append(li);
     }
