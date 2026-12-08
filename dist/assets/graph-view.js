@@ -73,15 +73,43 @@ export function mountGraphView(ctx, container, signal) {
   table.append(header, body);
   const graphPane = el('div', undefined, 'lhm-graph-pane');
   graphPane.hidden = true;
+  const graphControls = el('div', undefined, 'lhm-graph-controls');
+  const graphTopicSearch = el('input', undefined, 'lhm-graph-topic-search');
+  graphTopicSearch.type = 'search';
+  graphTopicSearch.placeholder = 'Filter by graph / topic…';
+  graphTopicSearch.setAttribute('aria-label', 'Filter graph by topic name');
+  const graphTopicList = el('datalist'); graphTopicList.id = 'lhm-graph-topics-list';
+  graphTopicSearch.setAttribute('list', graphTopicList.id);
+  const zoomBox = el('div', undefined, 'lhm-graph-zoom');
+  const zoomOut = el('button', '−', 'lhm-zoom-btn'); zoomOut.type = 'button'; zoomOut.title = 'Zoom out';
+  const zoomLbl = el('span', '100%', 'lhm-zoom-lbl');
+  const zoomIn = el('button', '+', 'lhm-zoom-btn'); zoomIn.type = 'button'; zoomIn.title = 'Zoom in';
+  zoomBox.append(zoomOut, zoomLbl, zoomIn);
+  const graphHint = el('span', '→ Prerequisite  ⇢ Chain  ·  Hover/click a node (blue = builds on, green = leads to)', 'lhm-graph-hint');
+  graphControls.append(graphTopicSearch, graphTopicList, zoomBox, graphHint);
+  const graphScroll = el('div', undefined, 'lhm-graph-scroll');
+  graphPane.append(graphControls, graphScroll);
   const legend = el('p', '0/5 Unassessed · 1/5 Novice · 2/5 Developing · 3/5 Competent · 4/5 Proficient · ★ 5/5 Expert Mastery — automatic tutor estimates, persistent across deleted chats.', 'lhm-legend');
   layout.append(table, graphPane);
   page.append(bar, layout, legend);
   container.append(page);
 
-  let alive = !signal.aborted, current = null, generation = 0, selected = null, viewMode = 'list', graphFolder = '', graphZoom = 1;
+  let alive = !signal.aborted, current = null, generation = 0, selected = null, viewMode = 'list', graphFolderQuery = '', graphZoom = 1, graphFocusFn = null;
   const expanded = new Set();
   const urls = new Set();
   const fail = error => { if (alive) status.textContent = String(error?.message || error); };
+
+  const setZoom = z => {
+    graphZoom = Math.max(0.55, Math.min(1.4, Math.round(z * 100) / 100));
+    zoomLbl.textContent = `${Math.round(graphZoom * 100)}%`;
+    if (current && viewMode === 'graph') render(current);
+  };
+  zoomOut.addEventListener('click', () => setZoom(graphZoom - 0.15));
+  zoomIn.addEventListener('click', () => setZoom(graphZoom + 0.15));
+  graphTopicSearch.addEventListener('input', () => {
+    graphFolderQuery = graphTopicSearch.value.trim().toLowerCase();
+    if (current && viewMode === 'graph') render(current);
+  });
 
   function setViewMode(mode) {
     viewMode = mode;
@@ -146,38 +174,22 @@ export function mountGraphView(ctx, container, signal) {
   }
   const cell = (name, text, width, title) => { const c = el('span', text, `lhm-cell ${width}`); c.dataset.cell = name; if (title) c.title = title; return c; };
 
-  function renderGraphCanvas(snapshot, groups) {
+  function renderGraphCanvas(snapshot, groups, byId) {
+    // Populate autocomplete options for topic/graph search
+    graphTopicList.replaceChildren(...groups.map(([name]) => { const o = el('option'); o.setAttribute('value', name); return o; }));
     if (!groups.length) {
-      graphPane.replaceChildren(el('p', snapshot.nodes.length ? 'No matching nodes.' : 'No learning nodes yet. Start a session to begin.', 'lhm-empty'));
+      graphFocusFn = null;
+      graphScroll.replaceChildren(el('p', snapshot.nodes.length ? 'No matching nodes.' : 'No learning nodes yet. Start a session to begin.', 'lhm-empty'));
       return;
     }
-    const allFolderNames = groups.map(([name]) => name);
-    if (graphFolder && !allFolderNames.includes(graphFolder)) graphFolder = '';
-    const visibleGroups = graphFolder ? groups.filter(([name]) => name === graphFolder) : groups;
-
-    // Graph toolbar: 1-click topic filter pills + zoom + legend
-    const controls = el('div', undefined, 'lhm-graph-controls');
-    const topicBar = el('div', undefined, 'lhm-graph-topics');
-    const addTopic = (val, label) => {
-      const b = el('button', label, `lhm-topic-btn${graphFolder === val ? ' lhm-active' : ''}`);
-      b.type = 'button'; b.dataset.topic = val;
-      b.addEventListener('click', () => { graphFolder = val; if (current) render(current); });
-      topicBar.append(b);
-    };
-    addTopic('', `All (${groups.reduce((s, [, l]) => s + l.length, 0)})`);
-    for (const [name, list] of groups) addTopic(name, `${name} (${list.length})`);
-
-    const zoomBox = el('div', undefined, 'lhm-graph-zoom');
-    const zoomOut = el('button', '−', 'lhm-zoom-btn'); zoomOut.type = 'button'; zoomOut.title = 'Zoom out';
-    const zoomLbl = el('span', `${Math.round(graphZoom * 100)}%`, 'lhm-zoom-lbl');
-    const zoomIn = el('button', '+', 'lhm-zoom-btn'); zoomIn.type = 'button'; zoomIn.title = 'Zoom in';
-    const setZoom = z => { graphZoom = Math.max(0.55, Math.min(1.4, Math.round(z * 100) / 100)); if (current) render(current); };
-    zoomOut.addEventListener('click', () => setZoom(graphZoom - 0.15));
-    zoomIn.addEventListener('click', () => setZoom(graphZoom + 0.15));
-    zoomBox.append(zoomOut, zoomLbl, zoomIn);
-
-    const hint = el('span', '→ Prerequisite  ⇢ Chain  ·  Hover/click a node to highlight links (blue = builds on, green = leads to)', 'lhm-graph-hint');
-    controls.append(topicBar, zoomBox, hint);
+    const visibleGroups = graphFolderQuery
+      ? groups.filter(([name]) => name.toLowerCase().includes(graphFolderQuery))
+      : groups;
+    if (!visibleGroups.length) {
+      graphFocusFn = null;
+      graphScroll.replaceChildren(el('p', 'No matching graph/topic.', 'lhm-empty'));
+      return;
+    }
 
     // Collect edges among visible nodes
     const visibleIds = new Set(visibleGroups.flatMap(([, ns]) => ns.map(n => n.id)));
@@ -285,7 +297,7 @@ export function mountGraphView(ctx, container, signal) {
 
     const canvasW = maxRight;
     const canvasH = Math.max(y + PAD_Y, 240);
-    const scrollWrap = el('div', undefined, 'lhm-graph-scroll');
+    const prevTop = graphScroll.scrollTop, prevLeft = graphScroll.scrollLeft;
     const canvas = el('div', undefined, 'lhm-graph-canvas');
     canvas.style.width = `${canvasW}px`;
     canvas.style.height = `${canvasH}px`;
@@ -370,11 +382,13 @@ export function mountGraphView(ctx, container, signal) {
         else p.setAttribute('marker-end', p.dataset.kind === 'prerequisite' ? 'url(#lhm-arr-prereq)' : 'url(#lhm-arr-chain)');
       }
       for (const [id, c] of cardMap) {
+        c.classList.toggle('lhm-selected', id === selected);
         c.classList.toggle('lhm-focus-self', id === focusId);
         c.classList.toggle('lhm-rel-in', inNodes.has(id));
         c.classList.toggle('lhm-rel-out', outNodes.has(id));
       }
     };
+    graphFocusFn = applyFocus;
 
     for (const [id, pos] of positions) {
       const n = pos.node;
@@ -393,14 +407,25 @@ export function mountGraphView(ctx, container, signal) {
       card.append(top, title);
       card.addEventListener('mouseenter', () => applyFocus(id));
       card.addEventListener('mouseleave', () => applyFocus(selected));
-      card.addEventListener('click', () => { selected = selected === id ? null : id; render(current); });
+      // Update selection in-place without rebuilding the canvas so scroll position never jumps
+      card.addEventListener('click', () => {
+        selected = selected === id ? null : id;
+        applyFocus(selected);
+        renderDetail(byId);
+      });
       cardMap.set(id, card);
       canvas.append(card);
     }
 
     if (selected && positions.has(selected)) applyFocus(selected);
-    scrollWrap.append(canvas);
-    graphPane.replaceChildren(controls, scrollWrap);
+    graphScroll.replaceChildren(canvas);
+    graphScroll.scrollTop = prevTop;
+    graphScroll.scrollLeft = prevLeft;
+  }
+
+  function renderDetail(byId) {
+    layout.querySelector('.lhm-detail')?.remove();
+    if (selected && byId.has(selected)) layout.append(detail(byId.get(selected), byId));
   }
 
   function render(snapshot) {
@@ -409,7 +434,7 @@ export function mountGraphView(ctx, container, signal) {
     if (selected && !byId.has(selected)) selected = null;
     const groups = groupsOf(snapshot);
     if (viewMode === 'graph') {
-      renderGraphCanvas(snapshot, groups);
+      renderGraphCanvas(snapshot, groups, byId);
     } else {
       const searching = search.value.trim() !== '';
       const rows = [];
@@ -476,7 +501,11 @@ export function mountGraphView(ctx, container, signal) {
     const panel = el('aside', undefined, 'lhm-detail'); panel.dataset.detail = n.id;
     const head = el('div', undefined, 'lhm-detail-head');
     const close = el('button', undefined, 'lhm-iconbtn'); close.type = 'button'; close.setAttribute('aria-label', 'Close details'); close.append(icon('close'));
-    close.addEventListener('click', () => { selected = null; render(current); });
+    close.addEventListener('click', () => {
+      selected = null;
+      if (viewMode === 'graph' && graphFocusFn) { graphFocusFn(null); layout.querySelector('.lhm-detail')?.remove(); }
+      else render(current);
+    });
     head.append(el('h2', n.title), close);
     const level = el('div', undefined, 'lhm-level');
     level.append(el('span', levelText(n), `lhm-badge lhm-level-${n.level ?? 0}`));
@@ -566,7 +595,13 @@ export function mountGraphView(ctx, container, signal) {
     return panel;
   }
 
-  const onKey = e => { if (e.key === 'Escape' && selected && alive) { selected = null; render(current); } };
+  const onKey = e => {
+    if (e.key === 'Escape' && selected && alive) {
+      selected = null;
+      if (viewMode === 'graph' && graphFocusFn) { graphFocusFn(null); layout.querySelector('.lhm-detail')?.remove(); }
+      else render(current);
+    }
+  };
   page.addEventListener('keydown', onKey);
   if (alive) void refresh();
   const abort = () => { alive = false; };

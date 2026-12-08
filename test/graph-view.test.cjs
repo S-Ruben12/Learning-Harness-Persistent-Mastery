@@ -164,8 +164,12 @@ test('graph mode renders interactive nodes with 0/5 to ★ 5/5 badges, topologic
   const edges=[...x.container.querySelectorAll('.lhm-edge')];
   assert.equal(edges.length,1,'prerequisite edge drawn');
   assert.match(edges[0].getAttribute('marker-end'),/url\(#lhm-arr-prereq\)/,'directional arrowhead present');
-  // Clicking quad focuses its incoming edge from linear
+  // Scroll position is preserved when clicking a node to open the detail panel
+  const scrollEl=x.container.querySelector('.lhm-graph-scroll');
+  scrollEl.scrollTop=420; scrollEl.scrollLeft=180;
   click(x,quadCard);
+  assert.equal(scrollEl.scrollTop,420,'scrollTop does not jump back to top on node click');
+  assert.equal(scrollEl.scrollLeft,180,'scrollLeft does not reset on node click');
   assert.ok(x.container.querySelector('.lhm-graph-canvas').classList.contains('lhm-has-focus'));
   assert.ok(x.container.querySelector('.lhm-edge').classList.contains('lhm-edge-in'));
   assert.ok(x.container.querySelector('[data-graph-node-id="linear"]').classList.contains('lhm-rel-in'));
@@ -174,8 +178,9 @@ test('graph mode renders interactive nodes with 0/5 to ★ 5/5 badges, topologic
   const panel=x.container.querySelector('[data-detail]');
   assert.equal(panel.dataset.detail,'expert');
   assert.match(panel.textContent,/★ 5\/5 Mastery/);
-  // Topic filter narrows graph to one folder
-  click(x,x.container.querySelector('[data-topic="Biology"]'));
+  // Topic search bar filters graph by folder/topic name
+  const topicSearch=x.container.querySelector('.lhm-graph-topic-search');
+  topicSearch.value='bio'; topicSearch.dispatchEvent(new x.window.Event('input'));
   assert.equal(x.container.querySelectorAll('[data-graph-node-id]').length,1);
   x.cleanup();
 });
