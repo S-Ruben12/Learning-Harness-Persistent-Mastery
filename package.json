@@ -1,5 +1,5 @@
 {
-  "name": "learnharness-mastery",
+  "name": "learnharness-persistant-mastery",
   "version": "0.6.0",
   "private": true,
   "description": "LearnHarness community plugin: persistent evidence-based 0-5 mastery estimates for every graph node.",
